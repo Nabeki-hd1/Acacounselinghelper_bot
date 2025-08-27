@@ -1,0 +1,102 @@
+import os
+import logging
+from telegram import Update
+from telegram.ext import (
+    ApplicationBuilder, CommandHandler, MessageHandler, ConversationHandler,
+    ContextTypes, filters
+)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(name)
+
+# Conversation steps
+NAME, PHONE, CASE = range(3)
+
+# Read secrets from environment variables (set these on Render)
+BOT_TOKEN =8487787013:AAF8RMiQiYUHGw_-srYhh_vmjJkP0NYuBgQ os.getenv("BOT_TOKEN")
+COUNSELORS_CHAT_ID =tg://user?id=6711083738 os.getenv("COUNSELORS_CHAT_ID")  
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "👋 Welcome to the Counseling Request Bot.\n\n"
+        "I'll ask three things:\n"
+        "1) Your full name\n2) Your phone number\n3) A short description of your case\n\n"
+        "Type *cancel* anytime to stop.\n\n"
+        "👉 First, please enter your full *name*:",
+        parse_mode="Markdown"
+    )
+    return NAME
+
+async def get_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['name'] = update.message.text.strip()
+    await update.message.reply_text("Thanks. Now enter your *phone number* (with country code if possible):", parse_mode="Markdown")
+    return PHONE
+
+async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['phone'] = update.message.text.strip()
+    await update.message.reply_text("Great. Lastly, briefly *describe your case*:", parse_mode="Markdown")
+    return CASE
+
+async def get_case(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['case'] = update.message.text.strip()
+
+    name = context.user_data.get('name')
+    phone = context.user_data.get('phone')
+    case = context.user_data.get('case')
+    u = update.message.from_user
+    username = f"@{u.username}" if u and u.username else "—"
+
+    msg = (
+        "📌 *New Counseling Request*\n\n"
+        f"👤 *Name:* {name}\n"
+        f"📞 *Phone:* {phone}\n"
+        f"📝 *Case:* {case}\n"
+        f"🔗 *Telegram:* {username}\n"
+        f"🆔 User ID: {u.id if u else '—'}"
+    )
+
+    # Send to counselor group
+    try:
+        await context.bot.send_message(chat_id=int(COUNSELORS_CHAT_ID), text=msg, parse_mode="Markdown")
+    except Exception as e:
+        logger.exception("Failed to send to counselors group")
+        await update.message.reply_text("We had an issue sending your request to counselors. Please try again later.")
+        return ConversationHandler.END
+
+    await update.message.reply_text("✅ Thank you! Our counselors will contact you soon.")
+    return ConversationHandler.END
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Canceled. If you need us again, type /start.")
+    return ConversationHandler.END
+
+# Optional helper to get chat IDs
+async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    await update.message.reply_text(f"Chat ID: {chat.id}")
+
+def main():
+    if not BOT_TOKEN:
+        raise RuntimeError("BOT_TOKEN is not set")
+    if not COUNSELORS_CHAT_ID:
+        raise RuntimeError("COUNSELORS_CHAT_ID is not set")
+
+    app = ApplicationBuilder().token(BOT_TOKEN).build()
+
+    conv = ConversationHandler(
+        entry_points=[CommandHandler("start", start)],
+        states={
+            NAME:  [MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)],
+            PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)],
+            CASE:  [MessageHandler(filters.TEXT & ~filters.COMMAND, get_case)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)],
+    )
+
+    app.add_handler(conv)
+    app.add_handler(CommandHandler("id", id_cmd))  # use /id to learn a chat's ID
+
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if name == "main":
+    main()
